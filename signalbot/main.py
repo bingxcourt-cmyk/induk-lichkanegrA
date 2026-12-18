@@ -1,7 +1,7 @@
 """Копировщик сигналов: читает закрытые каналы с аккаунта и публикует в свои каналы через бота.
 
-У каждого перенаправления свои правила: «Стандарт» (этот файл), «Forex Bulls» (source2.py)
-или «Заглушка» (сообщения пока не копируются).
+У каждого перенаправления свои правила: «Стандарт» (этот файл), «Forex Bulls» (source2.py),
+«Capoo» (source3.py) или «Заглушка» (сообщения пока не копируются).
 """
 import asyncio
 import json
@@ -25,6 +25,7 @@ from .logic import (
     stop_result, summarize,
 )
 from .source2 import Source2
+from .source3 import Source3
 from .translate import Translator
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -39,6 +40,7 @@ lock = asyncio.Lock()
 user = None        # TelegramClient аккаунта-читателя (None, если не авторизован)
 sources = set()    # ID каналов-источников активных перенаправлений
 forexbulls = None  # правила «Forex Bulls» (Source2), создаются в main()
+capoo = None       # правила «Capoo» (Source3), создаются в main()
 
 
 def now() -> datetime:
@@ -98,6 +100,10 @@ async def process(route, msg):
     if route["rules"] == "forexbulls":
         if forexbulls is not None:
             await forexbulls.handle(route, msg)
+        return
+    if route["rules"] == "capoo":
+        if capoo is not None:
+            await capoo.handle(route, msg)
         return
     if route["rules"] != "standard":
         return  # «Заглушка»: правила появятся позже
@@ -177,6 +183,9 @@ async def process(route, msg):
 
 async def handle_edit(src, msg):
     """Источник поправил сигнал — правим и у себя (пока по нему не было тейков)."""
+    for route in db.routes():
+        if route["source"] == src and route["rules"] == "capoo" and capoo is not None:
+            await capoo.handle_edit(route, msg)
     sig = parse_signal(msg.message or "")
     if not sig:
         return
@@ -238,11 +247,19 @@ async def daily_job(today: date):
             except RuntimeError as e:
                 log.error("итоги дня не отправлены (%s): %s", route_name(route), e)
 
-    # Сигнал без единого ответа (тейк или безубыток) к концу дня считается отменённым
+    # Сигнал без единого ответа (тейк или безубыток) к концу дня считается отменённым (кроме «Capoo»)
     due = (now() + timedelta(minutes=config.CANCEL_DELAY_MIN)).isoformat()
+    capoo_routes = {r["id"] for r in db.routes() if r["rules"] == "capoo"}
     for row in db.open_signals():
-        if not row_tps(row) and not row["be_moved"]:
+        if row["route_id"] not in capoo_routes and not row_tps(row) and not row["be_moved"]:
             db.update_signal(row["id"], status="cancelled", cancel_due=due)
+    # «Capoo»: сделку, итог которой автор так и не написал, со вчерашнего дня больше не ведём
+    yesterday = (today - timedelta(days=1)).isoformat()
+    for route in db.routes():
+        if route["rules"] == "capoo":
+            for row in db.open_signals(route["id"]):
+                if row["created_at"][:10] < yesterday:
+                    db.update_signal(row["id"], status="archived")
 
     admin_msgs = []
     if today.weekday() == 4:  # пятница
@@ -370,7 +387,7 @@ def panel(note: str = ""):
         if r["rules"] == "stub":
             lines.append(f"{i}. {route_name(r)}\n    правила: {RULES[r['rules']]}")
         else:
-            opened = db.open_signals(r["id"]) if r["rules"] == "standard" else db.s2_open(r["id"])
+            opened = db.open_signals(r["id"]) if r["rules"] in ("standard", "capoo") else db.s2_open(r["id"])
             lines.append(f"{i}. {route_name(r)}\n    сегодня: {len(res)} поз., {fmt_total(total, unit(r))}"
                          f" · открыто {len(opened)}")
     if not routes:
@@ -396,7 +413,7 @@ def route_screen(rid: int, note: str = ""):
         f"📤 Куда: {r['target_title']}\n      ID {r['target']}", "",
         f"📐 Правила: {RULES[r['rules']]}",
     ]
-    if r["rules"] == "standard":
+    if r["rules"] in ("standard", "capoo"):
         lines += [f"📊 С {start:%d.%m.%Y}: ✅ {profit} · 🚨 {stops} · итог {fmt_total(total)}",
                   f"Открытых сигналов: {len(db.open_signals(rid))}"]
     elif r["rules"] == "forexbulls":
@@ -839,7 +856,7 @@ async def import_env_channels():
 
 
 async def main():
-    global user, forexbulls
+    global user, forexbulls, capoo
     client = TelegramClient(config.SESSION, config.API_ID, config.API_HASH)
     await client.connect()
     if await client.is_user_authorized():
@@ -853,6 +870,7 @@ async def main():
     await fx.start()
     forexbulls = Source2(bot, db, fx, Translator(config.ANTHROPIC_API_KEY, config.CLAUDE_MODEL),
                          now, config.ADMIN_ID)
+    capoo = Source3(bot, db, fx, now, config.ADMIN_ID)
     for r in db.routes():
         log.info("перенаправление #%s: %s", r["id"], route_name(r))
 

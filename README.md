@@ -27,7 +27,17 @@
     с входом по текущей цене и прежними SL/TP
   * прочие реплаи на сигнал переводятся на русский через Claude API (`ANTHROPIC_API_KEY`)
   * медиа, ссылки, приветствия и всё, что не сигнал и не реплай на сигнал, не копируется
-* **Заглушка (источник 3)** — пока ничего не копирует
+* **Capoo Trading Club (источник 3)** — золото, три равных ордера, статистика в R
+  * `🔴 XAU/USD — SELL / Открываем SELL по текущей цене` (или по-английски `Open a SELL … current price`) →
+    сразу пост `#GOLD SHORT ⬇️` с входом по текущей цене; когда автор присылает `XAUUSD SELL / Stop-Loss / Take-Profit #1–#3`,
+    стоп и тейки с R дописываются в этот же пост
+  * `🔔 ПЕРЕНОСИМ STOP-LOSS В БЕЗУБЫТОК`, `🔔 TAKE-PROFIT #N`, «Закрылись в безубыток», «SL / Получили SL / Выбило»,
+    «Закрываем все ордера в профит», перенос тейков и стопа → ответами на ваш пост, R считается от вашего входа
+  * не копируется: «ОЖИДАЕМ ПОЗИЦИЮ» и его «Отмена», аналитика, отчёты с $, реклама платформы и клуба, ссылки,
+    приветствия, голосовые, фото и всё нераспознанное
+  * историю канала для разбора форматов можно выгрузить: `venv/bin/python -m signalbot.dump "Capoo" 180`
+    (бот на это время остановить)
+* **Заглушка** — пока ничего не копирует
 
 Цена для Forex Bulls (для BUY — ask, для SELL — bid) берётся у FxPro через cTrader Open API:
 
@@ -52,7 +62,7 @@ systemctl stop signalbot; venv/bin/python -m signalbot.login; systemctl enable -
 ```
 Каналы выберите в боте командой /settings. Админ должен один раз нажать /start в боте, чтобы бот мог писать в личку.
 
-Проверка логики без Telegram: `python3 tests/test_flow.py`, `python3 tests/test_rules1.py` и `python3 tests/test_source2.py`
+Проверка логики без Telegram: `python3 tests/test_flow.py`, `python3 tests/test_rules1.py`, `python3 tests/test_source2.py` и `python3 tests/test_source3.py`
 
 ## Индикатор #1 — независимая статистика Aurum Research Club
 
