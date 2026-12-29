@@ -1,77 +1,17 @@
 """Английская копия канала: всё, что выходит в канале-источнике (Aurum Research Club),
-переводим и публикуем вторым ботом в отдельный канал. Ответы остаются ответами, фото — с подписью,
-правки переносятся. История до первого запуска не публикуется."""
+посты бота переводим (english.py) и публикуем вторым ботом в отдельный канал. Ручные посты
+не копируются. Ответы остаются ответами, фото — с подписью, правки переносятся.
+История до первого запуска не публикуется."""
 import asyncio
 import logging
-import re
-from collections import Counter
 from datetime import datetime, timedelta, timezone
+
+from .english import to_english
 
 log = logging.getLogger("mirror")
 
 CATCH_UP = timedelta(hours=1)  # после перезапуска старее этого не досылаем: сигнал уже неактуален
-CYRILLIC = re.compile(r"[А-Яа-яЁё]")
-NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
-TAG = re.compile(r"<[^>]+>")
 FORMATTING = ("Bold", "Italic", "Underline", "Strike", "Code", "Pre", "TextUrl", "Blockquote")
-
-PROMPT = """You translate posts of a Russian-language trading signals channel into English for its \
-English-language twin channel. Reply with the translated post only: no preamble, quotes or comments.
-
-Keep every number, price, ticker, hashtag, emoji, line break, HTML tag and URL exactly as in the \
-original. The one change to numbers: a decimal comma becomes a decimal point. Do not add, drop or \
-explain anything.
-
-Use the wording of an English trading channel: тейк / тейк-профит is TP or take profit, стоп-лосс is \
-stop loss, безубыток / БУ is breakeven (BE), к депозиту is "to the deposit", итог дня is daily \
-summary, вход is entry, отменяем ордера is "cancelling the orders"."""
-
-
-def numbers(text: str) -> Counter:
-    return Counter(n.replace(",", ".") for n in NUMBER.findall(text))
-
-
-def faithful(source: str, result: str) -> bool:
-    """Перевод годится: русского не осталось, все цифры и разметка на месте."""
-    return (bool(result) and not CYRILLIC.search(result)
-            and not numbers(source) - numbers(result)
-            and Counter(TAG.findall(source)) == Counter(TAG.findall(result)))
-
-
-class EnglishTranslator:
-    def __init__(self, api_key: str, model: str):
-        self.model = model
-        self.client = None
-        if api_key:
-            from anthropic import AsyncAnthropic  # импорт здесь, чтобы тесты шли без пакета
-            self.client = AsyncAnthropic(api_key=api_key)
-
-    async def translate(self, text: str):
-        """Английский текст или None. Пост без русского возвращается как есть."""
-        if not CYRILLIC.search(text):
-            return text
-        if self.client is None:
-            log.error("ANTHROPIC_API_KEY не задан — переводить нечем")
-            return None
-        for _ in range(2):
-            try:
-                resp = await self.client.beta.messages.create(
-                    model=self.model,
-                    max_tokens=8000,
-                    betas=["server-side-fallback-2026-07-01"],
-                    fallbacks="default",
-                    output_config={"effort": "low"},
-                    system=PROMPT,
-                    messages=[{"role": "user", "content": text}],
-                )
-            except Exception:
-                log.exception("ошибка Claude API")
-                continue
-            out = "".join(b.text for b in resp.content if b.type == "text").strip()
-            if resp.stop_reason == "end_turn" and faithful(text, out):
-                return out
-            log.warning("перевод отклонён (%s): %r -> %r", resp.stop_reason, text, out)
-        return None
 
 
 def to_html(msg) -> str:
@@ -97,10 +37,9 @@ def unsupported(msg) -> bool:
 
 
 class Mirror:
-    def __init__(self, bot, db, source: int, target: int, translator, alert=None):
+    def __init__(self, bot, db, source: int, target: int, alert=None):
         self.bot, self.db = bot, db
         self.source, self.target = source, target
-        self.translator = translator
         self.alert = alert  # async (text) -> None: сообщить админу, что пост не ушёл
         self.queue = None  # создаётся в attach, внутри работающего цикла asyncio
         self.cursor_key = f"en_cursor:{source}:{target}"
@@ -121,18 +60,16 @@ class Mirror:
         self.db.conn.commit()
 
     async def handle(self, msg, reader, edited=False):
-        if unsupported(msg):
+        if unsupported(msg) or not msg.message:
             return
         text, photo = to_html(msg), photo_of(msg)
-        if not text and not photo:
-            return
         old = self.mapped(msg.id)
         # правкой считаем только новый текст: реакции и счётчики тоже приходят как правки
         if (old is None) == edited or (old and old["text"] == text):
             return
-        english = await self.translator.translate(text) if text else ""
+        english = to_english(text)
         if english is None:
-            await self._report(msg, "не переведён")
+            log.info("en: %s — не пост бота, не копируем", msg.id)
             return
         if old:
             await self._edit(old, english)
@@ -165,12 +102,11 @@ class Mirror:
             if "not modified" not in str(e):
                 raise
 
-    async def _report(self, msg, what):
-        log.error("en: пост %s %s", msg.id, what)
+    async def _report(self, msg):
         if self.alert:
             link = f"https://t.me/c/{str(abs(self.source))[3:]}/{msg.id}"
             try:
-                await self.alert(f"⚠️ Английский канал: пост {what}. {link}")
+                await self.alert(f"⚠️ Английский канал: пост не отправлен. {link}")
             except Exception:
                 log.exception("en: не удалось предупредить админа")
 
@@ -179,7 +115,7 @@ class Mirror:
             await self.handle(msg, reader, edited=edited)
         except Exception:
             log.exception("en: сообщение %s", msg.id)
-            await self._report(msg, "не отправлен")
+            await self._report(msg)
         if not edited:
             self.db.set(self.cursor_key, max(int(self.db.get(self.cursor_key, 0)), msg.id))
 

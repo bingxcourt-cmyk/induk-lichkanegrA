@@ -1,14 +1,13 @@
 """Подключение английского канала:  venv/bin/python -m signalbot.en_setup -100…
 
-Спрашивает токен второго бота (ввод скрыт), проверяет, что бот может публиковать в канале
-и что перевод через Claude работает, и записывает настройки в .env."""
+Спрашивает токен второго бота (ввод скрыт), проверяет, что бот может публиковать в канале,
+и записывает настройки в .env."""
 import asyncio
 import sys
 from getpass import getpass
 
 from . import config
 from .botapi import BotAPI
-from .mirror import EnglishTranslator
 
 ENV = config.BASE / ".env"
 
@@ -44,14 +43,6 @@ async def main():
     token = getpass("Токен нового бота (ввод не виден): ").strip()
     await check_bot(token, channel)
     values = {"EN_BOT_TOKEN": token, "EN_CHANNEL": str(channel)}
-    key = config.ANTHROPIC_API_KEY
-    if not key:
-        key = getpass("ANTHROPIC_API_KEY не задан. Ключ Claude API (ввод не виден): ").strip()
-        values["ANTHROPIC_API_KEY"] = key
-    sample = await EnglishTranslator(key, config.CLAUDE_MODEL).translate("🚨 сработал стоп-лосс. -1R")
-    if sample is None:
-        sys.exit("❌ Перевод не работает — проверьте ключ Claude API. .env не изменён.")
-    print(f"✅ Перевод работает: {sample}")
     save(values)
     print("✅ Записано в .env. Теперь: systemctl restart signalbot")
 
