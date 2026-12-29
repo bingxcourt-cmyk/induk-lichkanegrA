@@ -71,6 +71,12 @@ TP_REPLACE_RE = re.compile(r"\b(?:замените|меняем|измените
 SL_MOVE_RE = re.compile(r"^\W*(?:Сместите|Смещаем|Переносим|Переводим|Переставляем|Переставьте|Перенесите)\s+"
                         r"(?:все\s+ордера\s+)?(?:SL|стоп\w*(?:\s*-?\s*лосс\w*)?|Stop\s*-?\s*Loss)\b[^\d\n]{0,30}?" + NUM, re.I)
 
+# итог сразу по нескольким сделкам: «По этим двум сделкам получили SL», «Получили SL по обеим сделкам»,
+# «Обе сделки закрылись по стопу»
+GROUP_RE = re.compile(r"\bпо\s+(?:(?:этим|нашим|всем|обеим|двум|тр[её]м|2|3)\s+){1,2}(?:сделкам|позициям)\b"
+                      r"|^\W*(?:обе|две|три|все)\s+(?:эти\s+)?(?:сделки|позиции)\b", re.I)
+GROUP_KINDS = ("sl", "beclosed", "close")
+
 
 @dataclass
 class Open:
@@ -110,10 +116,25 @@ def classify(text: str):
     ('close',) — закрыть оставшиеся ордера по текущей цене; ('close1',) — закрыть один ордер; ('sl',) — стоп;
     ('tpmove', {idx: цена} | цена) — перенос тейков (цена — все тейки на один уровень);
     ('slmove', цена) — стоп на цену.
+
+    Если итог относится сразу к нескольким сделкам, у ('sl' | 'beclosed' | 'close') есть второй элемент —
+    сколько сделок (0 — все открытые): ('sl', 2).
     """
     text = (text or "").strip()
     if not text or LINK_RE.search(text):
         return None
+    group = GROUP_RE.search(text.split("\n", 1)[0])
+    if group:
+        kind = _classify_one((text[:group.start()] + text[group.end():]).strip())
+        if kind and kind[0] in GROUP_KINDS:
+            words = group.group(0).lower()
+            count = 2 if re.search(r"обе|две|двум|\b2\b", words) else \
+                3 if re.search(r"три|тр[её]м|\b3\b", words) else 0
+            return (kind[0], count)
+    return _classify_one(text)
+
+
+def _classify_one(text: str):
     m = TP_HIT_RE.search(text)
     if m:
         return ("tp", int(m.group(1)))

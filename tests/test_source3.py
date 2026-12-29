@@ -24,6 +24,9 @@ TP2 = ("🔔 TAKE-PROFIT #2\n\n✅ Вторую часть позиции зак
 PROMO = ("ОБУЧАЮЩАЯ ПЛАТФОРМА СНОВА В СТРОЮ 👇🏻\n\nhttps://trading-club.net/\n\n"
          "Те, у кого есть аккаунты пользуйтесь этой ссылкой.\n\nУ кого аккаунта еще нет, пишите в личку сделаю.")
 
+TWO_STOPS = ("По этим двум сделкам получили SL.\n\nТак как работали с короткими стоп-лоссами, риск на обе "
+             "сделки не превысил стандартный риск на одну сделку.\n\nОжидаю новую точку входа")
+
 
 def test_parse_open():
     o = parse_open(OPEN_SELL)
@@ -66,6 +69,10 @@ def test_classify():
             ("tpmove", {1: Decimal(3644), 2: Decimal(3638)}),
         "Перенесите Stop-loss на цену: 3656 ✅": ("slmove", Decimal(3656)),
         "Сместите SL по этой сделке на цену: 4060 ✅": ("slmove", Decimal(4060)),
+        TWO_STOPS: ("sl", 2), "Получили SL по обеим сделкам.": ("sl", 2),
+        "По обеим позициям получили короткий SL.": ("sl", 2), "Обе сделки закрылись по стопу": ("sl", 2),
+        "По этим сделкам получили SL.": ("sl", 0),
+        "По этим двум сделкам закрылись в безубыток ✅": ("beclosed", 2),
     }
     for text, want in cases.items():
         assert classify(text) == want, (text, classify(text))
@@ -195,6 +202,31 @@ def test_stop_close_and_moves():
     assert bot.sent[3][2].endswith("по остальным ордерам переставляем стоп-лосс в безубыток 4000")
     assert "✅TP1: 3688 +0.40R" in bot.sent[6][2]
     assert total(db, route) == ["-0.50", "-1.00", "1.33"]
+
+
+def test_two_stops():
+    """Две сделки подряд, затем один общий пост про два стопа — стоп уходит ответом на обе."""
+    db, route, bot, s = setup()
+    levels = ("XAUUSD SELL\n\nStop-Loss: {}\n\nTake-Profit #1: 3606\nTake-Profit #2: 3600\n"
+              "Take-Profit #3: 3593")
+
+    async def run():
+        s.prices.price = Decimal(3615)
+        await s.handle(route, Msg(1, OPEN_SELL))                  # 101
+        await s.handle(route, Msg(2, levels.format("3620")))
+        await s.handle(route, Msg(3, OPEN_SELL))                  # 102
+        await s.handle(route, Msg(4, levels.format("3620.5")))
+        await s.handle(route, Msg(5, "Перенесите stop-loss по этой сделке на цену 3620.", 3))  # 103
+        await s.handle(route, Msg(6, TWO_STOPS))                  # 104, 105
+        await s.handle(route, Msg(6, TWO_STOPS))                  # повтор ничего не шлёт
+    asyncio.run(run())
+
+    assert [(r, t) for _, r, t in bot.sent[3:]] == [
+        (101, "🚨 сработал стоп-лосс. -1R"),
+        (102, "🚨 сработал стоп-лосс. -0.91R"),
+    ], bot.sent
+    assert total(db, route) == ["-0.91", "-1.00"]
+    assert db.open_signals(route["id"]) == []
 
 
 def test_edit():

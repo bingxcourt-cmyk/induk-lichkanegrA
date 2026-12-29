@@ -10,8 +10,8 @@ import logging
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from .capoo import (ORDERS, SYMBOL, classify, format_be_closed, format_close, format_open, format_sl_move,
-                    format_stop, parse_open, result_r)
+from .capoo import (GROUP_KINDS, ORDERS, SYMBOL, classify, format_be_closed, format_close, format_open,
+                    format_sl_move, format_stop, parse_open, result_r)
 from .db import row_tps
 from .logic import (Signal, fmt_price, fmt_r, format_be, format_signal, format_tp_change, format_tp_hit,
                     format_tp_update, round2)
@@ -96,6 +96,9 @@ class Source3:
         kind = classify(text)
         if not kind:
             return  # аналитика, реклама, отчёты, приветствия, «ожидаем позицию» и т.п. не копируем
+        if kind[0] in GROUP_KINDS and len(kind) > 1:
+            await self._apply_group(route, msg, kind)
+            return
         row = self._thread(route, msg)
         if row is None:
             row = self._latest(route, kind)
@@ -165,10 +168,25 @@ class Source3:
         self._save(row, d, sig)
         log.info("сигнал #%s отредактирован", row["id"])
 
+    async def _apply_group(self, route, msg, kind):
+        """«По этим двум сделкам получили SL» — отдельный ответ на каждую из последних открытых сделок."""
+        act, count = kind
+        rows = self._recent(route)
+        if count:
+            rows = rows[-count:]
+        if not rows:
+            log.info("%s без открытой сделки, пропуск", act)
+        for row in rows:
+            self._link(route, msg.id, row["id"])
+            await self._apply(row, (act,))
+
+    def _recent(self, route):
+        return [r for r in self.db.open_signals(route["id"])
+                if self.now() - datetime.fromisoformat(r["created_at"]) <= STANDALONE_MAX_AGE]
+
     def _latest(self, route, kind):
         """Сообщение без реплая — к последней открытой сделке (для тейка — где этот тейк ещё не взят)."""
-        rows = [r for r in self.db.open_signals(route["id"])
-                if self.now() - datetime.fromisoformat(r["created_at"]) <= STANDALONE_MAX_AGE]
+        rows = self._recent(route)
         if kind[0] == "tp":
             rows = [r for r in rows if kind[1] not in row_tps(r)] or rows
         elif kind[0] == "be":
