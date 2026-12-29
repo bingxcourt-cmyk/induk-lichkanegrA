@@ -65,6 +65,11 @@ CTRADER_TOKEN_FILE = str(BASE / "data" / "ctrader_token.json")  # обновлё
 # Отдельная статистика индикатора #1 (Aurum Research Club)
 INDICATOR_CHANNEL = int(os.environ.get("INDICATOR_CHANNEL") or "-1003978977082")
 
+# Английская копия канала: второй бот переводит всё из EN_SOURCE_CHANNEL в EN_CHANNEL
+EN_BOT_TOKEN = os.environ.get("EN_BOT_TOKEN", "")
+EN_CHANNEL = int(os.environ.get("EN_CHANNEL") or 0)
+EN_SOURCE_CHANNEL = int(os.environ.get("EN_SOURCE_CHANNEL") or INDICATOR_CHANNEL)
+
 # Читатель канала «под ретру», перенесённый из старого приложения
 RETRA_CHANNEL = int(os.environ.get("RETRA_CHANNEL") or "-1004315849388")
 RETRA_API_ID = int(os.environ.get("RETRA_API_ID") or API_ID)

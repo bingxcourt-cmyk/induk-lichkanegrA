@@ -17,6 +17,7 @@ from telethon import TelegramClient, events, utils
 from . import config, prices
 from .indicator import Indicator, MSK
 from .retra import Retra
+from .mirror import EnglishTranslator, Mirror
 from .botapi import BotAPI
 from .db import DB, RULES, row_signal, row_tps
 from .logic import (
@@ -898,6 +899,10 @@ async def main():
     if user is not None:
         asyncio.create_task(indicator.sync(user))
         asyncio.create_task(indicator_daily())
+    if user is not None and config.EN_BOT_TOKEN and config.EN_CHANNEL:
+        Mirror(BotAPI(config.EN_BOT_TOKEN), db, config.EN_SOURCE_CHANNEL, config.EN_CHANNEL,
+               EnglishTranslator(config.ANTHROPIC_API_KEY, config.CLAUDE_MODEL),
+               alert=lambda text: bot.send(config.ADMIN_ID, text)).attach(user)
     if Path(config.RETRA_SESSION + ".session").exists():
         reader = TelegramClient(config.RETRA_SESSION, config.RETRA_API_ID, config.RETRA_API_HASH)
         await reader.connect()
